@@ -59,27 +59,37 @@ public enum GroupCallSettingsLoomLibrary {
         case .unmuted?: muted = .bool(false)
         case nil: muted = .null
         }
+        let title: Value = call.title.map { .string($0) } ?? .null
+        let scheduledAt: Value = call.scheduleTimestamp.map { .int(Int($0)) } ?? .null
+        let peerValue: Value = peer.map { .record(["isCreator": .bool($0.groupAccess.isCreator)]) } ?? .null
+        let callPeer: Value = state.peer.map { .record(["isChannel": .bool($0.isChannel), "isGigagroup": .bool($0.isGigagroup)]) } ?? .null
+        let recordingStart: Value = call.recordingStartTimestamp.map { .int(Int($0)) } ?? .null
+        let messagesEnabled: Value = call.messagesEnabled.map { .record(["canChange": .bool($0.canChange), "isEnabled": .bool($0.isEnabled)]) } ?? .null
+        let peers: Value = list.map { .list($0.map { peerRecord($0.peer._asPeer(), subscribers: $0.subscribers) }) } ?? .null
+        let shortcut: Value = settings.pushToTalk.map { .string($0.string) } ?? .null
+        let permissionValue: Value = permission.map { .bool($0) } ?? .null
+        let credentialsValue: Value = credentials.map { .record(["keyLength": .int($0.streamKey.count), "revision": .int(revision)]) } ?? .null
         return .record([
             "ready": .bool(true),
-            "title": call.title.map { .string($0) } ?? .null,
+            "title": title,
             "canManage": .bool(call.canManageCall),
             "isStream": .bool(call.isStream),
-            "scheduledAt": call.scheduleTimestamp.map { .int(Int($0)) } ?? .null,
-            "peer": peer.map { .record(["isCreator": .bool($0.groupAccess.isCreator)]) } ?? .null,
-            "callPeer": state.peer.map { .record(["isChannel": .bool($0.isChannel), "isGigagroup": .bool($0.isGigagroup)]) } ?? .null,
+            "scheduledAt": scheduledAt,
+            "peer": peerValue,
+            "callPeer": callPeer,
             "hasActiveVideo": .bool(!state.videoActive(.list).isEmpty),
-            "recordingStart": call.recordingStartTimestamp.map { .int(Int($0)) } ?? .null,
+            "recordingStart": recordingStart,
             "timeOffset": .int(Int(timeOffset)),
             "mutedByDefault": muted,
-            "messagesEnabled": call.messagesEnabled.map { .record(["canChange": .bool($0.canChange), "isEnabled": .bool($0.isEnabled)]) } ?? .null,
+            "messagesEnabled": messagesEnabled,
             "joinAs": .string(String(joinAs.toInt64())),
             "account": peerRecord(accountPeer, subscribers: nil),
-            "peers": list.map { .list($0.map { peerRecord($0.peer._asPeer(), subscribers: $0.subscribers) }) } ?? .null,
+            "peers": peers,
             "mode": .string(mode(settings.mode)),
-            "shortcut": settings.pushToTalk.map { .string($0.string) } ?? .null,
+            "shortcut": shortcut,
             "noise": .bool(settings.noiseSuppression),
-            "permission": permission.map { .bool($0) } ?? .null,
-            "credentials": credentials.map { .record(["keyLength": .int($0.streamKey.count), "revision": .int(revision)]) } ?? .null,
+            "permission": permissionValue,
+            "credentials": credentialsValue,
         ])
     }
 

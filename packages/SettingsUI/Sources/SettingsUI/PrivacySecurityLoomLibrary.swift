@@ -320,27 +320,38 @@ private final class PrivacySecurityStore {
         #else
         let appStore = false
         #endif
+        let passkeyCount: Value = passkeys.map { .int($0.count) } ?? .null
+        let blockedValue: Value = blocked.map(Value.int) ?? .null
+        let globalTimeout: Value = timeouts.global.map { .int(Int($0)) } ?? .null
+        let accountTimeout: Value = timeouts.account.map { .int(Int($0)) } ?? .null
+        let emailPattern: Value = loginEmail.map(Value.string) ?? .null
+        let phonePrefix: Value = (context.myPeer as? TelegramUser)?.phone?.first.map { .string(String($0)) } ?? .null
+        let privacyValue: Value = privacy.map(privacyRecord) ?? .null
+        let canAdjustSensitiveContent: Value = content.map { .bool($0.canAdjustSensitiveContent) } ?? .null
+        let sensitiveContentEnabled: Value = content.map { .bool($0.sensitiveContentEnabled) } ?? .null
+        let sensitiveOverride: Value = sensitiveOn.map(Value.bool) ?? .null
+        let secretPreviewValue: Value = secretPreview.map(Value.bool) ?? .null
         return .record([
             "loaded": .bool(loaded),
             "twoStepSet": twoStepSet,
             "appStore": .bool(appStore),
             "passkeyOptions": passkeyOptions,
-            "passkeyCount": passkeys.map { .int($0.count) } ?? .null,
+            "passkeyCount": passkeyCount,
             "passcode": .bool(hasPasscode),
-            "blocked": blocked.map(Value.int) ?? .null,
-            "globalTimeout": timeouts.global.map { .int(Int($0)) } ?? .null,
-            "accountTimeout": timeouts.account.map { .int(Int($0)) } ?? .null,
-            "emailPattern": loginEmail.map(Value.string) ?? .null,
-            "phonePrefix": (context.myPeer as? TelegramUser)?.phone?.first.map { .string(String($0)) } ?? .null,
+            "blocked": blockedValue,
+            "globalTimeout": globalTimeout,
+            "accountTimeout": accountTimeout,
+            "emailPattern": emailPattern,
+            "phonePrefix": phonePrefix,
             "languageCode": .string(appAppearance.languageCode),
             "debug": .bool(context.debug),
-            "privacy": privacy.map(privacyRecord) ?? .null,
-            "canAdjustSensitiveContent": content.map { .bool($0.canAdjustSensitiveContent) } ?? .null,
-            "sensitiveContentEnabled": content.map { .bool($0.sensitiveContentEnabled) } ?? .null,
-            "sensitiveOverride": sensitiveOn.map(Value.bool) ?? .null,
+            "privacy": privacyValue,
+            "canAdjustSensitiveContent": canAdjustSensitiveContent,
+            "sensitiveContentEnabled": sensitiveContentEnabled,
+            "sensitiveOverride": sensitiveOverride,
             "suggestions": .bool(recentPeersEnabled),
             "webSessions": .bool(webSessions),
-            "secretPreview": secretPreview.map(Value.bool) ?? .null,
+            "secretPreview": secretPreviewValue,
         ])
     }
 
