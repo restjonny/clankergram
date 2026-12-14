@@ -1,0 +1,280 @@
+name: Build macOS app
+
+on:
+  workflow_dispatch:
+    inputs:
+      arch:
+        description: "CPU architecture (arm64 for Apple Silicon, x86_64 for Intel)"
+        type: choice
+        options: [arm64, x86_64]
+        default: arm64
+      xcode:
+        description: "Xcode version on the runner (26.3 is the newest with Swift 6.2, which upstream CI builds with)"
+        type: choice
+        options: ["26.3", "26.2", "26.4.1", "26.5", "26.6"]
+        default: "26.3"
+
+concurrency:
+  group: build-macos
+  cancel-in-progress: false
+
+env:
+  ARCH: ${{ inputs.arch || 'arm64' }}
+  XCODE_VERSION: ${{ inputs.xcode || '26.3' }}
+  CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+  HOMEBREW_NO_AUTO_UPDATE: "1"
+  HOMEBREW_NO_INSTALL_CLEANUP: "1"
+  HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 330
+    steps:
+      - name: Check the artifact password
+        env:
+          ARTIFACT_PASSWORD: ${{ secrets.ARTIFACT_PASSWORD }}
+        run: |
+          if [ -z "$ARTIFACT_PASSWORD" ]; then
+            echo "::error::The ARTIFACT_PASSWORD repository secret is empty. Set it before building: the app is only uploaded as an encrypted disk image."
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          submodules: false
+
+      - name: Machine info
+        run: |
+          echo "LOG_DIR=$RUNNER_TEMP/ci-logs" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/ci-logs"
+          sw_vers; uname -m; sysctl -n hw.ncpu hw.memsize
+          df -h /
+          ls -d /Applications/Xcode*.app
+
+      - name: Select Xcode
+        run: |
+          XCODE_APP="/Applications/Xcode_${XCODE_VERSION}.app"
+          test -d "$XCODE_APP" || { echo "::error::$XCODE_APP is not installed on this runner"; exit 1; }
+          sudo xcode-select -s "$XCODE_APP"
+          xcodebuild -version
+          xcrun swift --version
+          if ! xcrun -sdk macosx metal --version >/dev/null 2>&1; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+          xcrun -sdk macosx metal --version
+
+      - name: Fetch submodules
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git submodule sync --recursive
+          git submodule update --init --recursive --depth 1 --jobs 8 -- submodules packages/Loom third-party/twidget third-party/widget-sandbox \
+            || git submodule update --init --recursive --jobs 8 -- submodules packages/Loom third-party/twidget third-party/widget-sandbox
+          git submodule update --init --depth 1 -- tools/agent-harness \
+            || git submodule update --init -- tools/agent-harness
+          git submodule status --recursive | tee "$RUNNER_TEMP/submodules.txt"
+          test "$(git -C submodules/telegram-ios rev-parse HEAD)" = "$(git rev-parse HEAD:submodules/telegram-ios)"
+          echo "SUBMODULES_HASH=$(shasum -a 256 "$RUNNER_TEMP/submodules.txt" | cut -c1-16)" >> "$GITHUB_ENV"
+          df -h /
+
+      - name: Install build tools
+        run: |
+          brew install cmake ninja meson nasm yasm zlib autoconf libtool automake pkg-config || true
+          for t in meson nasm yasm cmake ninja autoconf automake pkg-config; do command -v $t >/dev/null || { echo "missing $t"; exit 1; }; done
+          if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+            sudo softwareupdate --install-rosetta --agree-to-license
+          fi
+          cargo --version; rustup --version
+
+      - name: Patch abseil for recent clang
+        run: |
+          F=submodules/tg_owt/deps/abseil-cpp/absl/base/attributes.h
+          [ -f "$F" ] || F=submodules/tg_owt/src/third_party/abseil-cpp/absl/base/attributes.h
+          /usr/bin/sed -i '' \
+            -e 's|^#define ABSL_ATTRIBUTE_LIFETIME_BOUND \[\[clang::lifetimebound\]\]|#define ABSL_ATTRIBUTE_LIFETIME_BOUND|' \
+            -e 's|^#define ABSL_ATTRIBUTE_LIFETIME_BOUND __attribute__((lifetimebound))|#define ABSL_ATTRIBUTE_LIFETIME_BOUND|' "$F"
+
+      - name: Restore Lean toolchain cache
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/TelegramBuild/Lean
+          key: lean-${{ runner.arch }}-${{ hashFiles('scripts/prepare-lean-sync-core.py') }}
+
+      - name: Restore native libraries cache
+        id: natives-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            core-xprojects/*/build
+            packages/WalletEngine/wallet_engineFFI.xcframework
+            submodules/telegram-ios/submodules/MTProtoRustEngine/MTProtoEngineFFI.xcframework
+            third-party/widget-sandbox/packages/nova-engine/NovaEngineFFI.xcframework
+            third-party/widget-sandbox/packages/nova-engine/manifest.sha256
+            third-party/widget-sandbox/packages/nova-engine/BUILD_INFO
+            third-party/twidget/litehtml/html5/LiteHTMLParser.xcframework
+            third-party/twidget/litehtml/html5/LiteHTMLParser.sha256
+          key: natives-v4-${{ env.ARCH }}-xcode${{ env.XCODE_VERSION }}-${{ env.SUBMODULES_HASH }}-${{ hashFiles('core-xprojects/**', 'scripts/configure_frameworks.sh', 'scripts/framework-inputs.sh', 'scripts/prepare-telegram-ios.sh', 'scripts/telegram-ios-macos.patch') }}
+          restore-keys: |
+            natives-v4-${{ env.ARCH }}-xcode${{ env.XCODE_VERSION }}-
+
+      - name: Prepare Telegram-iOS and build native libraries
+        id: natives
+        run: |
+          python3 -I .github/ci/limit-native-archs.py scripts/configure_frameworks.sh "$ARCH" webrtc ffmpeg
+          bash -n scripts/configure_frameworks.sh
+          START=$(date +%s)
+          set +e
+          sh scripts/configure_frameworks.sh > "$LOG_DIR/frameworks.log" 2>&1
+          STATUS=$?
+          set -e
+          git checkout scripts/configure_frameworks.sh
+          grep -E '^(framework-stamp:|build-timing:)' "$LOG_DIR/frameworks.log" || true
+          if [ $STATUS -ne 0 ] || grep -q 'syntax error' "$LOG_DIR/frameworks.log"; then
+            grep -E '(error|Error|fatal)' "$LOG_DIR/frameworks.log" | tail -60
+            tail -120 "$LOG_DIR/frameworks.log"
+            exit 1
+          fi
+          bash -c '. scripts/framework-inputs.sh
+            MISSING=0
+            for LIB in OpenH264 OpenSSL libopus libvpx mozjpeg libwebp dav1d ffmpeg webrtc tde2e wallet-engine mtproto-engine nova-engine; do
+              if framework_outputs_present "$PWD" "$LIB"; then echo "ok: $LIB"; else echo "MISSING outputs: $LIB"; MISSING=1; fi
+            done
+            [ -s core-xprojects/tlottie/build/libtlottie.a ] && echo "ok: tlottie" || { echo "MISSING outputs: tlottie"; MISSING=1; }
+            [ -s core-xprojects/tinyasr/build/libtinyasr.a ] && echo "ok: tinyasr" || { echo "MISSING outputs: tinyasr"; MISSING=1; }
+            [ -d third-party/twidget/litehtml/html5/LiteHTMLParser.xcframework ] && echo "ok: litehtml" || { echo "MISSING outputs: litehtml"; MISSING=1; }
+            exit $MISSING'
+          git -C submodules/telegram-ios apply --reverse --check --whitespace=nowarn "$PWD/scripts/telegram-ios-macos.patch"
+          echo "Telegram-iOS is prepared with the macOS shared-core patch"
+          echo "native libraries took $(( ($(date +%s) - START) / 60 )) min"
+          du -sh core-xprojects/*/build 2>/dev/null | sort -h
+          df -h /
+
+      - name: Slim native build directories
+        if: steps.natives.outcome == 'success' && steps.natives-cache.outputs.cache-hit != 'true'
+        run: |
+          find core-xprojects/*/build -not -path 'core-xprojects/tlottie/*' -not -path 'core-xprojects/*-engine/*' \( -name '*.o' -o -name 'CMakeFiles' \) -prune -exec rm -rf {} + 2>/dev/null || true
+          rm -rf core-xprojects/litehtml-parser/build/target core-xprojects/tinyasr/build/lib
+          du -sh core-xprojects/*/build 2>/dev/null | sort -h
+          du -shc core-xprojects/*/build packages/WalletEngine/wallet_engineFFI.xcframework | tail -1
+
+      - name: Save native libraries cache
+        if: steps.natives.outcome == 'success' && steps.natives-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            core-xprojects/*/build
+            packages/WalletEngine/wallet_engineFFI.xcframework
+            submodules/telegram-ios/submodules/MTProtoRustEngine/MTProtoEngineFFI.xcframework
+            third-party/widget-sandbox/packages/nova-engine/NovaEngineFFI.xcframework
+            third-party/widget-sandbox/packages/nova-engine/manifest.sha256
+            third-party/widget-sandbox/packages/nova-engine/BUILD_INFO
+            third-party/twidget/litehtml/html5/LiteHTMLParser.xcframework
+            third-party/twidget/litehtml/html5/LiteHTMLParser.sha256
+          key: ${{ steps.natives-cache.outputs.cache-primary-key }}
+
+      - name: Apply patches to submodules
+        run: |
+          for DIR in patches/*/; do
+            [ -d "$DIR" ] || continue
+            NAME="$(basename "$DIR")"
+            for P in "$DIR"*.patch; do
+              [ -f "$P" ] || continue
+              echo "applying $P to submodules/$NAME"
+              git -C "submodules/$NAME" apply --whitespace=nowarn "$PWD/$P"
+            done
+          done
+
+      - name: Build Telegram.app
+        run: |
+          START=$(date +%s)
+          defaults write com.apple.dt.Xcode IDEBuildingContinueBuildingAfterErrors -bool YES
+          cp configurations/Stable.xcconfig Telegram-Mac/Release.xcconfig
+          SWIFT_MINOR=$(xcrun swift --version 2>&1 | sed -n 's/.*Swift version \([0-9]*\.[0-9]*\).*/\1/p' | head -1)
+          echo "Swift $SWIFT_MINOR"
+          case "$SWIFT_MINOR" in
+            6.2) SOLVER_MEMORY='-Xfrontend -solver-memory-threshold -Xfrontend 1610612736' ;;
+            *) SOLVER_MEMORY='-Xfrontend -solver-memory-threshold=1610612736' ;;
+          esac
+          OPT_XCCONFIG="$RUNNER_TEMP/build.xcconfig"
+          grep -v -E '^(LD|LDPLUSPLUS) =' buildbox/swift-optimization.xcconfig > "$OPT_XCCONFIG"
+          echo "OTHER_SWIFT_FLAGS = \$(inherited) -Xfrontend -solver-scope-threshold=4194304 -Xfrontend -solver-trail-threshold=268435456 $SOLVER_MEMORY" >> "$OPT_XCCONFIG"
+          case "$SWIFT_MINOR" in
+            6.2) ;;
+            *) echo 'TELEGRAM_SWIFT_OPTIMIZATION_LoomCompileService = -Onone' >> "$OPT_XCCONFIG" ;;
+          esac
+          tail -3 "$OPT_XCCONFIG"
+          set +e
+          xcodebuild build \
+            -workspace Telegram-Mac.xcworkspace \
+            -xcconfig "$OPT_XCCONFIG" \
+            -scheme Release \
+            -configuration Release \
+            -destination 'generic/platform=macOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -skipMacroValidation -skipPackagePluginValidation \
+            -showBuildTimingSummary \
+            ARCHS=$ARCH ONLY_ACTIVE_ARCH=NO \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            COMPILATION_CACHE_ENABLE_CACHING=NO \
+            DEBUG_INFORMATION_FORMAT=dwarf \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" \
+            'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) STABLE GITHUB' \
+            > "$LOG_DIR/xcodebuild.log" 2>&1
+          STATUS=$?
+          set -e
+          git checkout Telegram-Mac/Release.xcconfig
+          echo "app build took $(( ($(date +%s) - START) / 60 )) min"
+          df -h /
+          du -sh "$RUNNER_TEMP/DerivedData" || true
+          if [ $STATUS -ne 0 ]; then
+            grep -E -A3 '(^|: )(fatal )?error: |^ld: [^w]|^Undefined symbols' "$LOG_DIR/xcodebuild.log" | grep -v -E 'resolve module dependency|couldn.t be opened' | head -300 || true
+            grep -E -B2 -A3 'While running pass|Failed frontend command|reasonable time' "$LOG_DIR/xcodebuild.log" | cut -c1-400 | head -100 || true
+            tail -40 "$LOG_DIR/xcodebuild.log"
+            exit $STATUS
+          fi
+          sed -n '/^Build Timing Summary/,$p' "$LOG_DIR/xcodebuild.log" | head -60 || true
+
+      - name: Sign ad-hoc
+        run: |
+          APP="$RUNNER_TEMP/DerivedData/Build/Products/Release/Telegram.app"
+          test -d "$APP"
+          ls "$APP/Contents/XPCServices" "$APP/Contents/PlugIns" || true
+          python3 -I .github/ci/sign-app.py "$APP" "$PWD"
+          python3 -I .github/ci/verify-signature.py "$APP"
+          lipo -info "$APP/Contents/MacOS/Telegram"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' -c 'Print :CFBundleShortVersionString' -c 'Print :CFBundleVersion' -c 'Print :SOURCE' "$APP/Contents/Info.plist"
+
+      - name: Package encrypted disk image
+        env:
+          ARTIFACT_PASSWORD: ${{ secrets.ARTIFACT_PASSWORD }}
+        run: |
+          APP="$RUNNER_TEMP/DerivedData/Build/Products/Release/Telegram.app"
+          STAGE="$RUNNER_TEMP/dmg"
+          mkdir -p "$STAGE" "$RUNNER_TEMP/out"
+          ditto "$APP" "$STAGE/Telegram.app"
+          ln -s /Applications "$STAGE/Applications"
+          DMG="$RUNNER_TEMP/out/Telegram-${ARCH}.dmg"
+          printf '%s' "$ARTIFACT_PASSWORD" | hdiutil create -encryption AES-256 -stdinpass \
+            -volname Telegram -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$DMG"
+          rm -rf "$STAGE"
+          hdiutil isencrypted "$DMG" | tee /dev/stderr | grep -qi 'encrypted: *yes' || { echo "::error::the disk image is not encrypted"; exit 1; }
+          ls -lh "$RUNNER_TEMP/out"
+
+      - name: Upload app
+        uses: actions/upload-artifact@v4
+        with:
+          name: Telegram-${{ env.ARCH }}-${{ github.run_number }}
+          path: ${{ runner.temp }}/out/Telegram-${{ env.ARCH }}.dmg
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-${{ github.run_number }}
+          path: ${{ runner.temp }}/ci-logs
+          retention-days: 3
