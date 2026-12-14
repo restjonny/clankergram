@@ -19,7 +19,7 @@ private var appVersionComponents: (shortVersion: String?, buildNumber: String?, 
     return (
         (info?["CFBundleShortVersionString"]).map { String(describing: $0) },
         (info?["CFBundleVersion"]).map { String(describing: $0) },
-        channel
+        channel + " clanker"
     )
 }
 
