@@ -223,7 +223,7 @@ extension SettingsRootLoom {
         let context = self.context
         let testingEnvironment = NSApp.currentEvent?.modifierFlags.contains(.command) == true
         let hasPremium = accounts.contains(where: { $0.peer.isPremium })
-        if accounts.count == normalAccountsLimit {
+        if accounts.count >= forkAccountsLimit {
             if hasPremium {
                 context.sharedContext.beginNewAuth(testingEnvironment: testingEnvironment)
             } else {

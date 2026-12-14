@@ -284,9 +284,5 @@ public enum PremiumLimitController {
 }
 
 public func showPremiumLimit(context: (any AccountContextProtocol), type: PremiumLimitController.LimitType) {
-    if context.isPremium {
-        alert(for: context.window, info: type.lockedDescription(context.premiumLimits))
-    } else {
-        LoomScreens.open("premium.limit", context: context, native: ["type": type], presentation: .modal)
-    }
+    alert(for: context.window, info: type.lockedDescription(context.premiumLimits))
 }

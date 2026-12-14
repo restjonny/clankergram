@@ -10,5 +10,26 @@ public func PremiumBoardingController(context: any AccountContextProtocol, sourc
     guard let environment = (context as? LoomUIContextProviding)?.loomUI else { return nil }
     let screen = PremiumBoardingLoomLibrary.make(context: context, environment: environment, source: source, openFeatures: openFeatures, presentation: presentation, focus: focusOnItemTag, analyticsContext: analyticsContext)
     //TODOLOOM(E-159) pass presentation: to LoomScreens.make for a non-default theme (stories open this page with darkAppearance)
-    return LoomScreens.make(.bundled(id: "premium.boarding", bundle: .module), environment: screen.environment, account: context, title: screen.title, state: screen.state, libraries: screen.libraries, media: screen.media, layers: screen.layers, images: screen.images, modal: screen.modal, meta: screen.meta)
+    let controller = LoomScreens.make(.bundled(id: "premium.boarding", bundle: .module), environment: screen.environment, account: context, title: screen.title, state: screen.state, libraries: screen.libraries, media: screen.media, layers: screen.layers, images: screen.images, modal: screen.modal, meta: screen.meta)
+    if let controller, source.isExplicitRequest {
+        explicitPremiumBoardingControllers.add(controller)
+    }
+    return controller
+}
+
+private let explicitPremiumBoardingControllers = NSHashTable<ViewController>.weakObjects()
+
+func isExplicitPremiumBoardingRequest(_ controller: ViewController) -> Bool {
+    return explicitPremiumBoardingControllers.contains(controller)
+}
+
+private extension PremiumLogEventsSource {
+    var isExplicitRequest: Bool {
+        switch self {
+        case .gift, .deeplink:
+            return true
+        default:
+            return false
+        }
+    }
 }

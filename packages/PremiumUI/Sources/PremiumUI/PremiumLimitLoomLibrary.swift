@@ -77,7 +77,7 @@ enum PremiumLimitLoomLibrary {
 
     private static func record(context: any AccountContextProtocol, type: PremiumLimitController.LimitType, counts: PremiumLimitController.Counts, images: PremiumLimitImages) -> Value {
         let limits = context.premiumLimits
-        let blocked = context.premiumIsBlocked
+        let blocked = context.premiumIsBlocked || !context.isPremium
         let badge = images.badge(text: type.defaultLimit(limits, counts: counts), icon: type.icon, premium: !blocked)
         let lottie: String
         if case .accounts = type {
@@ -91,7 +91,7 @@ enum PremiumLimitLoomLibrary {
             "ready": .bool(true),
             "blocked": .bool(blocked),
             "kind": .string(type.subsource.rawValue),
-            "locked": .bool(limits.premium_purchase_blocked),
+            "locked": .bool(blocked || limits.premium_purchase_blocked),
             "percent": .double(Double(max(0, min(1, type.percent(limits, counts: counts))))),
             "free": .string(free),
             "premium": .string(premium),

@@ -137,9 +137,11 @@ FillScreen {
                 }
             }.tapOnPress().onTap { emit("select", "doNotTranslate") }
             RowSeparator()
-            SwitchRow(title: l10n("Language.TranslateMessages.Channel"), on: data.translateChats, id: "translateChats", enabled: data.premium)
+            SwitchRow(title: l10n("Language.TranslateMessages.Channel"), on: data.translateChats, id: "translateChats", enabled: true)
         }
-        Footer(text: l10n("Language.TranslateMessages.Channel.Info"))
+        if data.premium {
+            Footer(text: l10n("Language.TranslateMessages.Channel.Info"))
+        }
         SectionGap()
         if ready {
             if count(saved) > 0 {

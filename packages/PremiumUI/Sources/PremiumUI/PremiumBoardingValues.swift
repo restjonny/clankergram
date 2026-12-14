@@ -596,7 +596,9 @@ public func findPremiumBoarding(in window: Window?, isAboveTo modal: ModalViewCo
 public func prem(with controller: ViewController?, for window: Window, morphSource: (() -> NSView?)? = nil) {
     guard let controller = controller as? ModalViewController else { return }
     let context = (controller as? LoomModalController)?.screen.account as? any AccountContextProtocol
-    if context?.premiumIsBlocked == true {
+    if context?.isPremium == false && !isExplicitPremiumBoardingRequest(controller) {
+        return
+    } else if context?.premiumIsBlocked == true {
         showModalText(for: window, text: L.premium.boardingPaymentNotAvailalbe)
     } else {
         showModal(with: controller, for: window, morphSource: morphSource)

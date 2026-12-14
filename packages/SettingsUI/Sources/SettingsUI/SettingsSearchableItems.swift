@@ -544,7 +544,7 @@ func settingsSearchableItems<Context: AccountContextProtocol>(context: Context, 
     let canAddAccount = activeAccountsAndPeers(context: context)
         |> take(1)
         |> map { accountsAndPeers -> Bool in
-            return accountsAndPeers.1.count + 1 < maximumNumberOfAccounts
+            return accountsAndPeers.1.count + 1 < forkAccountsLimit
     }
     
     let notificationSettings = context.account.postbox.preferencesView(keys: [PreferencesKeys.globalNotifications])

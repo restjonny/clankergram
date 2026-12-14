@@ -284,11 +284,7 @@ public final class UITextView : View, ChatInputTextViewDelegate {
     }
 
     public func inputTextTranslateLockIcon() -> NSImage? {
-        guard let context = self.context else { return nil }
-        if context.isPremium {
-            return nil
-        }
-        return TelegramThemeHooks.shared.image(.iconPremiumLock)
+        return nil
     }
 
     public func inputTextTranslateSelected() {
@@ -297,10 +293,6 @@ public final class UITextView : View, ChatInputTextViewDelegate {
         let analyticsContext = captureInputAnalyticsContext()
         let presentation = analyticsContext.beginPresentation()
         defer { presentation.end() }
-        if !context.isPremium {
-            InputTextViewAppActions.showPremiumBoardingObserved(context, window, analyticsContext: analyticsContext)
-            return
-        }
 
         let range = self.interactions.presentation.selectionRange
         let textRange = NSMakeRange(range.lowerBound, range.upperBound - range.lowerBound)

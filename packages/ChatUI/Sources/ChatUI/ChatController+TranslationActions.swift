@@ -30,14 +30,10 @@ extension ChatController {
 
         chatInteraction.toggleTranslate = { [weak self] in
             let enabled = self?.uiState.with { $0.translate?.translate } == true
-            if !context.isPremium && !enabled {
-                AppActions.perform(.featureShowPremiumBoarding, context, (context.window, .translations, true, nil, nil))
-            } else {
-                if !enabled {
-                    Analytics.shared.send(AnalyticsEvents.chatMessageTranslate())
-                }
-                self?.liveTranslate?.toggleTranslate()
+            if !enabled {
+                Analytics.shared.send(AnalyticsEvents.chatMessageTranslate())
             }
+            self?.liveTranslate?.toggleTranslate()
             self?.genericView.history.notifyScrollHandlers()
         }
 

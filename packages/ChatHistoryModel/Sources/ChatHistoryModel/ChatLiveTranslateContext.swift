@@ -553,15 +553,7 @@ public final class ChatLiveTranslateContext {
             }
             
             var translationState = translationState
-            if let peer = peer {
-                if !peer.isPremium {
-                    let showPaywall = settings.paywall?.show ?? true
-                    translationState?.paywall = showPaywall
-                    isHidden = isHidden || !showPaywall
-                } else {
-                    translationState?.paywall = false
-                }
-            }
+            translationState?.paywall = false
             
             let translateConfig = AppConfigTranslateState(rawValue: context.appConfiguration.getStringValue("translations_auto_enabled", orElse: "enabled")) ?? .disabled
 
@@ -570,9 +562,9 @@ public final class ChatLiveTranslateContext {
             }
             
             if !isHidden && translationState?.fromLang != translationState?.toLang  {
-                return (translationState, appearance, peer?.isPremium == true, autoTranslate)
+                return (translationState, appearance, true, autoTranslate)
             } else {
-                return (nil, appearance, peer?.isPremium == true, autoTranslate)
+                return (nil, appearance, true, autoTranslate)
             }
             
         } |> deliverOnPrepareQueue

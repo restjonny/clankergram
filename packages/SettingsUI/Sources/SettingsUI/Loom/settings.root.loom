@@ -452,14 +452,18 @@ ScrollView {
             Gap(height: 20)
         }
         if data.showsPremium {
-            SectionRow(id: "premium", title: l10n("AccountSettings.Premium"), image: "settingsPremium", active: "settingsPremium")
+            if data.isPremium {
+                SectionRow(id: "premium", title: l10n("AccountSettings.Premium"), image: "settingsPremium", active: "settingsPremium")
+            }
             if data.stars != nil {
                 SectionRow(id: "stars", title: l10n("AccountSettings.Stars"), image: "settingsStars", active: "settingsStars", value: starsText(data.stars))
             }
             if data.nanotons != nil {
                 SectionRow(id: "ton", title: l10n("Account.ViewController.GramEarnings"), image: "settingsWallet", active: "settingsWalletActive", value: data.nanotons > 0 ? tonFunding.amount(data.nanotons) : "")
             }
-            SectionRow(id: "business", title: l10n("AccountSettings.TelegramBusiness"), image: "settingsBusiness", active: "settingsBusinessActive")
+            if data.isPremium {
+                SectionRow(id: "business", title: l10n("AccountSettings.TelegramBusiness"), image: "settingsBusiness", active: "settingsBusinessActive")
+            }
             if data.showsGiftMarket {
                 SectionRow(id: "giftMarket", title: l10n("AccountSettings.GiftMarket"), image: "settingsGiftMarket", active: "settingsGiftMarket", after: true)
             }

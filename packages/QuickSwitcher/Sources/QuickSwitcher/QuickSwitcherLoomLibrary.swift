@@ -110,7 +110,7 @@ enum QuickSwitcherLoomLibrary {
     static func record(_ entries: [Entry], images: QuickSwitcherImages) -> Value {
         .record([
             "ready": .bool(true),
-            "accountsLimit": .int(normalAccountsLimit),
+            "accountsLimit": .int(forkAccountsLimit),
             "items": .list(entries.map { entry in
                 switch entry.kind {
                 case let .header(id):
@@ -255,13 +255,12 @@ enum QuickSwitcherLoomLibrary {
     }
 
     private static func accountEntries(context: any AccountContextProtocol, query: String) -> Signal<[Entry], NoError> {
-        let premiumIsBlocked = context.premiumIsBlocked
         return context.sharedContext.activeAccountsWithInfo |> take(1) |> deliverOn(prepareQueue) |> map { primary, accounts in
             let lowered = query.lowercased()
             let peers = accounts.sorted(by: { lhs, _ in lhs.account.id == primary }).filter {
                 query.isEmpty || $0.peer.displayTitle.lowercased().contains(lowered)
             }
-            let limit = premiumIsBlocked ? normalAccountsLimit : normalAccountsLimit + 1
+            let limit = forkAccountsLimit
             return entries(peers, recentlyUsed: [], displayAsSaved: false, canAddAccount: limit > peers.count)
         }
     }
