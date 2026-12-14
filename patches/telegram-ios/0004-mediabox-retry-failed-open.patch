@@ -1,0 +1,41 @@
+diff --git a/submodules/Postbox/Sources/MediaBox.swift b/submodules/Postbox/Sources/MediaBox.swift
+index 1e4743c84a..9fc3ab28e8 100644
+--- a/submodules/Postbox/Sources/MediaBox.swift
++++ b/submodules/Postbox/Sources/MediaBox.swift
+@@ -1277,22 +1277,35 @@ public final class MediaBox {
+                     return
+                 }
+                 
+-                let dataDisposable = fileContext.data(range: range, incremental: false, waitUntilAfterInitialFetch: false, next: { result in
++                let retryDisposable = MetaDisposable()
++                
++                func handleResult(_ result: MediaResourceData, attempt: Int) {
+                     if result.complete, !isEncryptionConfigured,
+                        let file = ManagedFile(queue: self.dataQueue, path: result.storagePath, mode: .read), let fileSize = file.getSize() {
+                         finishRead(offset: result.offset, length: result.size, fileSize: fileSize) { offset, count in
+                             let _ = file.seek(position: offset)
+                             return file.readData(count: count)
+                         }
++                    } else if result.complete, !isEncryptionConfigured, attempt < 5 {
++                        let openError = errno
++                        postboxLog("MediaBox: resourceData failed to open \(result.storagePath), errno \(openError), attempt \(attempt + 1)")
++                        retryDisposable.set((Signal<Void, NoError>.complete() |> delay(0.5, queue: self.dataQueue)).start(completed: {
++                            handleResult(result, attempt: attempt + 1)
++                        }))
+                     } else if result.complete, isEncryptionConfigured, case let .reader(file) = self.encryption.openReader(path: result.storagePath) {
+                         finishRead(offset: result.offset, length: result.size, fileSize: file.contentSize, read: file.readData)
+                     } else {
+                         reportIncomplete()
+                     }
++                }
++                
++                let dataDisposable = fileContext.data(range: range, incremental: false, waitUntilAfterInitialFetch: false, next: { result in
++                    handleResult(result, attempt: 0)
+                 })
+                 
+                 disposable.set(ActionDisposable {
+                     dataDisposable.dispose()
++                    retryDisposable.dispose()
+                     releaseContext()
+                 })
+             }

@@ -18,6 +18,17 @@ import SettingsUI
 LoomDeveloperMCPLaunch.runIfRequested()
 #endif
 
+do {
+    var openFileLimit = rlimit()
+    if getrlimit(RLIMIT_NOFILE, &openFileLimit) == 0 {
+        let targetLimit = min(openFileLimit.rlim_max, 10240)
+        if openFileLimit.rlim_cur < targetLimit {
+            openFileLimit.rlim_cur = targetLimit
+            _ = setrlimit(RLIMIT_NOFILE, &openFileLimit)
+        }
+    }
+}
+
 #if DEBUG || LOOM_BENCH
 LaunchTimeline.start()
 #endif
