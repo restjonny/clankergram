@@ -13,11 +13,11 @@ on:
         type: choice
         options: ["26.3", "26.2", "26.4.1", "26.5", "26.6"]
         default: "26.3"
-      runner:
-        description: "Build machine (public-repo Intel runners have 14 GB of memory and build the arm64 app too; Apple Silicon ones have 7 GB)"
+      jobs:
+        description: "Parallel compile jobs (public Apple Silicon runners have 7 GB of memory; more jobs can starve the runner)"
         type: choice
-        options: [macos-26-intel, macos-26]
-        default: macos-26-intel
+        options: ["2", "1", "3"]
+        default: "2"
 
 permissions:
   contents: read
@@ -29,6 +29,7 @@ concurrency:
 env:
   ARCH: ${{ inputs.arch || 'arm64' }}
   XCODE_VERSION: ${{ inputs.xcode || '26.3' }}
+  BUILD_JOBS: ${{ inputs.jobs || '2' }}
   CMAKE_POLICY_VERSION_MINIMUM: "3.5"
   HOMEBREW_NO_AUTO_UPDATE: "1"
   HOMEBREW_NO_INSTALL_CLEANUP: "1"
@@ -36,7 +37,7 @@ env:
 
 jobs:
   build:
-    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
+    runs-on: macos-26
     timeout-minutes: 330
     steps:
       - name: Check the artifact password
@@ -213,7 +214,9 @@ jobs:
             *) echo 'TELEGRAM_SWIFT_OPTIMIZATION_LoomCompileService = -Onone' >> "$OPT_XCCONFIG" ;;
           esac
           tail -3 "$OPT_XCCONFIG"
-          ( while true; do date '+%T'; vm_stat | grep -E 'Pages (free|active|wired)|Swapouts'; sysctl -n vm.swapusage; df -h / | tail -1; sleep 60; done ) > "$LOG_DIR/memory.log" 2>&1 &
+          STOP_MONITOR="$RUNNER_TEMP/stop-memory-monitor"
+          rm -f "$STOP_MONITOR"
+          ( while [ ! -f "$STOP_MONITOR" ]; do date '+%T'; vm_stat | grep -E 'Pages (free|active|wired)|Swapouts'; sysctl -n vm.swapusage; df -h / | tail -1; sleep 20; done ) 2>&1 | tee "$LOG_DIR/memory.log" &
           MONITOR_PID=$!
           set +e
           xcodebuild build \
@@ -225,6 +228,7 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -skipMacroValidation -skipPackagePluginValidation \
             -showBuildTimingSummary \
+            -jobs "$BUILD_JOBS" \
             ARCHS=$ARCH ONLY_ACTIVE_ARCH=NO \
             COMPILER_INDEX_STORE_ENABLE=NO \
             COMPILATION_CACHE_ENABLE_CACHING=NO \
@@ -234,7 +238,8 @@ jobs:
             > "$LOG_DIR/xcodebuild.log" 2>&1
           STATUS=$?
           set -e
-          kill $MONITOR_PID 2>/dev/null || true
+          touch "$STOP_MONITOR"
+          wait $MONITOR_PID || true
           git checkout Telegram-Mac/Release.xcconfig
           echo "app build took $(( ($(date +%s) - START) / 60 )) min"
           df -h /
