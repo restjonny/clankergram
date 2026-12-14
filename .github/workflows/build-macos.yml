@@ -256,8 +256,14 @@ jobs:
           ditto "$APP" "$STAGE/Telegram.app"
           ln -s /Applications "$STAGE/Applications"
           DMG="$RUNNER_TEMP/out/Telegram-${ARCH}.dmg"
-          printf '%s' "$ARTIFACT_PASSWORD" | hdiutil create -encryption AES-256 -stdinpass \
-            -volname Telegram -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$DMG"
+          for ATTEMPT in 1 2 3; do
+            if printf '%s' "$ARTIFACT_PASSWORD" | hdiutil create -encryption AES-256 -stdinpass \
+              -volname Telegram -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$DMG"; then
+              break
+            fi
+            [ "$ATTEMPT" -lt 3 ] || { echo "::error::hdiutil create failed 3 times"; exit 1; }
+            sleep 15
+          done
           rm -rf "$STAGE"
           hdiutil isencrypted "$DMG" | tee /dev/stderr | grep -qi 'encrypted: *yes' || { echo "::error::the disk image is not encrypted"; exit 1; }
           ls -lh "$RUNNER_TEMP/out"
