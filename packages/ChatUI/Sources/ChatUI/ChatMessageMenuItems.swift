@@ -1623,6 +1623,14 @@ private func buildChatMenuItems(
             fourthBlock.append(MessageReadMenuItem(context: context, chatInteraction: data.chatInteraction, message: message, availableReactions: data.availableReactions))
         }
         
+        if let historyMessage = ([data.message] + (data.groupped ?? [])).first(where: { $0.attributes.contains(where: { $0 is EditHistoryMessageAttribute }) }) {
+            fourthBlock.append(ContextMenuItem("Edit History", handler: { //TODOLANG
+                if let controller = MessageEditHistoryController(context: context, message: historyMessage) {
+                    showModal(with: controller, for: context.window)
+                }
+            }, itemImage: MenuAnimation.menu_edited.value))
+        }
+        
         
         if let peer = peer, peer.isChannel, !peer.isAdmin {
             let userCanFactCheck = context.appConfiguration.getBoolValue("can_edit_factcheck", orElse: false)

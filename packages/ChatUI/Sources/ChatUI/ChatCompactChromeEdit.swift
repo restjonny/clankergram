@@ -23,9 +23,10 @@ extension ChatCompactChrome {
     static func edit(_ message: Message, interaction: ChatInteraction, presentation: TelegramPresentationTheme, isIncoming: Bool, lead: CGFloat, isList: Bool = false,
                      color: NSColor? = nil, group: [Message] = []) -> Edit?? {
         let messages = group.isEmpty ? [message] : group
+        let hasEditHistory = messages.contains(where: { $0.attributes.contains(where: { $0 is EditHistoryMessageAttribute }) })
         let isRemoteDeleted = messages.contains(where: { $0.attributes.contains(where: { $0 is RemoteDeletedMessageAttribute }) })
         let editedAttribute = group.compactMap(\.editedAttribute).min(by: { $0.date < $1.date }) ?? message.editedAttribute
-        guard editedAttribute != nil || isRemoteDeleted else { return .some(nil) }
+        guard editedAttribute != nil || hasEditHistory || isRemoteDeleted else { return .some(nil) }
         guard supportsEdit(message, interaction: interaction) else { return nil }
         let context = interaction.interactionContext
         let suffix = editedAttribute.map { " (\(DateSelectorUtil.chatFullDateFormatter.string(from: Date(timeIntervalSince1970: TimeInterval($0.date)))))" } ?? ""
@@ -36,6 +37,12 @@ extension ChatCompactChrome {
         let string = NSMutableAttributedString()
         if visible {
             string.append(.initialize(string: primaryEdit(message, interaction: interaction, group: group)?.label ?? L.chat.messageEdited, color: grayColor, font: font))
+        }
+        if marksVisible, hasEditHistory {
+            if string.length > 0 {
+                string.append(.initialize(string: " ", color: grayColor, font: font))
+            }
+            string.append(.initialize(string: "✎", color: grayColor, font: font))
         }
         if marksVisible, isRemoteDeleted {
             if string.length > 0 {

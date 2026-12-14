@@ -1,0 +1,170 @@
+diff --git a/submodules/Postbox/Sources/MessageHistoryTable.swift b/submodules/Postbox/Sources/MessageHistoryTable.swift
+index 2b20b97d2d..aee6188c5b 100644
+--- a/submodules/Postbox/Sources/MessageHistoryTable.swift
++++ b/submodules/Postbox/Sources/MessageHistoryTable.swift
+@@ -1878,6 +1878,7 @@ final class MessageHistoryTable: Table {
+             
+             var updatedAttributes = message.attributes
+             self.seedConfiguration.mergeMessageAttributes(previousAttributes, &updatedAttributes)
++            self.seedConfiguration.mergeMessageContent?(previousMessage.id, previousMessage.timestamp, previousMessage.text, previousAttributes, message.id, message.text, &updatedAttributes)
+             
+             self.valueBox.remove(self.table, key: self.key(index), secure: true)
+             
+diff --git a/submodules/Postbox/Sources/SeedConfiguration.swift b/submodules/Postbox/Sources/SeedConfiguration.swift
+index 5f196c1a7a..a567d4eab9 100644
+--- a/submodules/Postbox/Sources/SeedConfiguration.swift
++++ b/submodules/Postbox/Sources/SeedConfiguration.swift
+@@ -85,6 +85,7 @@ public final class SeedConfiguration {
+     /// An anchored chat's stored anchor as it is read, given the stored one: what it returns is stored and read instead (a
+     /// channel's anchor an older build moved elsewhere, after a downgrade and an upgrade again).
+     public let storedMessageHistoryAnchor: (Transaction, PeerId, MessageId.Namespace, MessageHistoryAnchor) -> MessageHistoryAnchor
++    public let mergeMessageContent: ((MessageId, Int32, String, [MessageAttribute], MessageId, String, inout [MessageAttribute]) -> Void)?
+ 
+     public init(
+         globalMessageIdsPeerIdNamespaces: Set<GlobalMessageIdsNamespace>,
+@@ -123,7 +124,8 @@ public final class SeedConfiguration {
+         messageCounterKeptOutVersion: @escaping (MessageCounterKind, [MessageAttribute], [Media]) -> ([MessageAttribute], [Media]) = { _, attributes, media in (attributes, media) },
+         messageHistoryAnchoredNamespaces: [PeerId.Namespace: Set<MessageId.Namespace>] = [:],
+         initialMessageHistoryAnchor: @escaping (Transaction, PeerId, MessageId.Namespace) -> MessageHistoryAnchor = { _, _, _ in .none },
+-        storedMessageHistoryAnchor: @escaping (Transaction, PeerId, MessageId.Namespace, MessageHistoryAnchor) -> MessageHistoryAnchor = { _, _, _, anchor in anchor }
++        storedMessageHistoryAnchor: @escaping (Transaction, PeerId, MessageId.Namespace, MessageHistoryAnchor) -> MessageHistoryAnchor = { _, _, _, anchor in anchor },
++        mergeMessageContent: ((MessageId, Int32, String, [MessageAttribute], MessageId, String, inout [MessageAttribute]) -> Void)? = nil
+     ) {
+         self.globalMessageIdsPeerIdNamespaces = globalMessageIdsPeerIdNamespaces
+         self.initializeChatListWithHole = initializeChatListWithHole
+@@ -158,5 +160,6 @@ public final class SeedConfiguration {
+         self.messageHistoryAnchoredNamespaces = messageHistoryAnchoredNamespaces
+         self.initialMessageHistoryAnchor = initialMessageHistoryAnchor
+         self.storedMessageHistoryAnchor = storedMessageHistoryAnchor
++        self.mergeMessageContent = mergeMessageContent
+     }
+ }
+diff --git a/submodules/TelegramCore/Sources/Account/AccountManager.swift b/submodules/TelegramCore/Sources/Account/AccountManager.swift
+index c84e0ccf0f..13b6524e42 100644
+--- a/submodules/TelegramCore/Sources/Account/AccountManager.swift
++++ b/submodules/TelegramCore/Sources/Account/AccountManager.swift
+@@ -141,6 +141,7 @@ private var declaredEncodables: Void = {
+     declareEncodable(SourceAuthorInfoMessageAttribute.self, f: { SourceAuthorInfoMessageAttribute(decoder: $0) })
+     declareEncodable(EditedMessageAttribute.self, f: { EditedMessageAttribute(decoder: $0) })
+     declareEncodable(RemoteDeletedMessageAttribute.self, f: { RemoteDeletedMessageAttribute(decoder: $0) })
++    declareEncodable(EditHistoryMessageAttribute.self, f: { EditHistoryMessageAttribute(decoder: $0) })
+     declareEncodable(ReplyMarkupMessageAttribute.self, f: { ReplyMarkupMessageAttribute(decoder: $0) })
+     declareEncodable(OutgoingChatContextResultMessageAttribute.self, f: { OutgoingChatContextResultMessageAttribute(decoder: $0) })
+     declareEncodable(HttpReferenceMediaResource.self, f: { HttpReferenceMediaResource(decoder: $0) })
+diff --git a/submodules/TelegramCore/Sources/State/MessageEditHistory.swift b/submodules/TelegramCore/Sources/State/MessageEditHistory.swift
+new file mode 100644
+index 0000000000..abd0ac5eeb
+--- /dev/null
++++ b/submodules/TelegramCore/Sources/State/MessageEditHistory.swift
+@@ -0,0 +1,97 @@
++import Foundation
++import Postbox
++
++public final class EditHistoryMessageAttribute: MessageAttribute {
++    public struct Version: PostboxCoding, Equatable {
++        public let text: String
++        public let entities: [MessageTextEntity]
++        public let date: Int32
++
++        public init(text: String, entities: [MessageTextEntity], date: Int32) {
++            self.text = text
++            self.entities = entities
++            self.date = date
++        }
++
++        public init(decoder: PostboxDecoder) {
++            self.text = decoder.decodeStringForKey("t", orElse: "")
++            self.entities = decoder.decodeObjectArrayWithDecoderForKey("e")
++            self.date = decoder.decodeInt32ForKey("d", orElse: 0)
++        }
++
++        public func encode(_ encoder: PostboxEncoder) {
++            encoder.encodeString(self.text, forKey: "t")
++            encoder.encodeObjectArray(self.entities, forKey: "e")
++            encoder.encodeInt32(self.date, forKey: "d")
++        }
++    }
++
++    public let versions: [Version]
++
++    public init(versions: [Version]) {
++        self.versions = versions
++    }
++
++    required public init(decoder: PostboxDecoder) {
++        self.versions = decoder.decodeObjectArrayWithDecoderForKey("v")
++    }
++
++    public func encode(_ encoder: PostboxEncoder) {
++        encoder.encodeObjectArray(self.versions, forKey: "v")
++    }
++}
++
++private let maxEditHistoryVersions = 30
++
++private func canKeepEditHistory(_ id: MessageId) -> Bool {
++    if id.namespace != Namespaces.Message.Cloud {
++        return false
++    }
++    switch id.peerId.namespace {
++    case Namespaces.Peer.CloudUser, Namespaces.Peer.CloudGroup, Namespaces.Peer.CloudChannel:
++        return true
++    default:
++        return false
++    }
++}
++
++func mergeLocalMessageHistory(previousId: MessageId, previousTimestamp: Int32, previousText: String, previousAttributes: [MessageAttribute], updatedId: MessageId, updatedText: String, updatedAttributes: inout [MessageAttribute]) {
++    if let deleted = previousAttributes.first(where: { $0 is RemoteDeletedMessageAttribute }), !updatedAttributes.contains(where: { $0 is RemoteDeletedMessageAttribute }) {
++        updatedAttributes.append(deleted)
++    }
++    if let history = previousAttributes.first(where: { $0 is EditHistoryMessageAttribute }), !updatedAttributes.contains(where: { $0 is EditHistoryMessageAttribute }) {
++        updatedAttributes.append(history)
++    }
++
++    guard previousId == updatedId, canKeepEditHistory(updatedId) else {
++        return
++    }
++    guard let updatedEdited = updatedAttributes.first(where: { $0 is EditedMessageAttribute }) as? EditedMessageAttribute else {
++        return
++    }
++    let previousEdited = previousAttributes.first(where: { $0 is EditedMessageAttribute }) as? EditedMessageAttribute
++    let previousEntities = (previousAttributes.first(where: { $0 is TextEntitiesMessageAttribute }) as? TextEntitiesMessageAttribute)?.entities ?? []
++    if previousText == updatedText {
++        let updatedEntities = (updatedAttributes.first(where: { $0 is TextEntitiesMessageAttribute }) as? TextEntitiesMessageAttribute)?.entities ?? []
++        if previousEntities == updatedEntities || previousEdited?.date == updatedEdited.date {
++            return
++        }
++    }
++
++    let version = EditHistoryMessageAttribute.Version(text: previousText, entities: previousEntities, date: previousEdited?.date ?? previousTimestamp)
++    let historyIndex = updatedAttributes.firstIndex(where: { $0 is EditHistoryMessageAttribute })
++    var versions = historyIndex.flatMap({ (updatedAttributes[$0] as? EditHistoryMessageAttribute)?.versions }) ?? []
++    if versions.last == version {
++        return
++    }
++    versions.append(version)
++    if versions.count > maxEditHistoryVersions {
++        versions.remove(at: 1)
++    }
++    let attribute = EditHistoryMessageAttribute(versions: versions)
++    if let historyIndex {
++        updatedAttributes[historyIndex] = attribute
++    } else {
++        updatedAttributes.append(attribute)
++    }
++}
+diff --git a/submodules/TelegramCore/Sources/SyncCore/SyncCore_StandaloneAccountTransaction.swift b/submodules/TelegramCore/Sources/SyncCore/SyncCore_StandaloneAccountTransaction.swift
+index 9fc2a6caa4..6e37782dcc 100644
+--- a/submodules/TelegramCore/Sources/SyncCore/SyncCore_StandaloneAccountTransaction.swift
++++ b/submodules/TelegramCore/Sources/SyncCore/SyncCore_StandaloneAccountTransaction.swift
+@@ -301,7 +301,8 @@ public let telegramPostboxSeedConfiguration: SeedConfiguration = {
+         },
+         storedMessageHistoryAnchor: { transaction, peerId, _, anchor in
+             return storedMessageHistoryAnchor(transaction: transaction, peerId: peerId, anchor: anchor)
+-        }
++        },
++        mergeMessageContent: mergeLocalMessageHistory
+     )
+ }()
+ 

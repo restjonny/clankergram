@@ -1,0 +1,19 @@
+meta presentation = "modal"
+meta closeButton = true
+meta width = 380
+meta height = 460
+
+import ui
+
+state items = []
+
+Screen {
+    SectionGap().frame(height: 10)
+    for item, index in items key index {
+        Header(text: item.title)
+        Card {
+            Text(item.text).font(.row).color(.text).selectable(true).padding(h: 14, top: 10, bottom: 10).fillWidth()
+        }
+        SectionGap()
+    }
+}
