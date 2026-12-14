@@ -13,6 +13,11 @@ on:
         type: choice
         options: ["26.3", "26.2", "26.4.1", "26.5", "26.6"]
         default: "26.3"
+      runner:
+        description: "Build machine (public-repo Intel runners have 14 GB of memory and build the arm64 app too; Apple Silicon ones have 7 GB)"
+        type: choice
+        options: [macos-26-intel, macos-26]
+        default: macos-26-intel
 
 permissions:
   contents: read
@@ -31,7 +36,7 @@ env:
 
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
     timeout-minutes: 330
     steps:
       - name: Check the artifact password
@@ -208,6 +213,8 @@ jobs:
             *) echo 'TELEGRAM_SWIFT_OPTIMIZATION_LoomCompileService = -Onone' >> "$OPT_XCCONFIG" ;;
           esac
           tail -3 "$OPT_XCCONFIG"
+          ( while true; do date '+%T'; vm_stat | grep -E 'Pages (free|active|wired)|Swapouts'; sysctl -n vm.swapusage; df -h / | tail -1; sleep 60; done ) > "$LOG_DIR/memory.log" 2>&1 &
+          MONITOR_PID=$!
           set +e
           xcodebuild build \
             -workspace Telegram-Mac.xcworkspace \
@@ -227,6 +234,7 @@ jobs:
             > "$LOG_DIR/xcodebuild.log" 2>&1
           STATUS=$?
           set -e
+          kill $MONITOR_PID 2>/dev/null || true
           git checkout Telegram-Mac/Release.xcconfig
           echo "app build took $(( ($(date +%s) - START) / 60 )) min"
           df -h /
