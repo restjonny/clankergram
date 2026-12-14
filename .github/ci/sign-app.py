@@ -7,7 +7,6 @@ from pathlib import Path
 
 ENHANCED_SECURITY_PREFIX = "com.apple.security.hardened-process"
 BUNDLE_SUFFIXES = (".framework", ".app", ".xpc", ".appex", ".bundle", ".plugin")
-SYSTEM_PREFIXES = ("/usr/lib/", "/System/")
 
 
 def run(*command, capture=False):
@@ -44,18 +43,6 @@ def bundle_executable(bundle):
     return bundle / "Contents/MacOS" / name if name else None
 
 
-def loads_only_system_libraries(executable):
-    output = run("/usr/bin/otool", "-arch", "all", "-L", str(executable), capture=True)
-    for line in output.splitlines():
-        line = line.strip()
-        if not line or line.endswith(":") or line.startswith("Archive"):
-            continue
-        library = line.split(" (")[0]
-        if not library.startswith(SYSTEM_PREFIXES):
-            return False
-    return True
-
-
 def service_entitlements(project, service, work):
     source = project / "Telegram-Mac" / service.stem / f"{service.stem}.entitlements"
     if not source.is_file():
@@ -66,12 +53,10 @@ def service_entitlements(project, service, work):
     executable = bundle_executable(service)
     if executable is None or not executable.is_file():
         raise SystemExit(f"{service.name}: executable not found")
-    if loads_only_system_libraries(executable):
-        return source, True, "upstream entitlements, hardened runtime"
     reduced = {key: value for key, value in values.items() if not key.startswith(ENHANCED_SECURITY_PREFIX)}
     path = work / f"{service.stem}.entitlements"
     path.write_bytes(plistlib.dumps(reduced))
-    return path, False, "upstream entitlements without Enhanced Security (loads bundled libraries, which library validation rejects under an ad-hoc signature)"
+    return path, False, f"{', '.join(sorted(reduced))} without hardened runtime or Enhanced Security"
 
 
 def nested_code(app):
