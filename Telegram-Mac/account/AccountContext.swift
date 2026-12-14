@@ -24,6 +24,7 @@ import TelegramMediaUtils
 import InAppPurchaseManager
 import CurrencyFormat
 import WalletContext
+import PeerInfoUI
 import HTMLBubbles
 import LoomStore
 #endif
@@ -989,6 +990,10 @@ final class AccountContext {
         actionsDisposable.add(requestApplicationIcons(engine: engine).start())
         loomUpdatesAccountReady()
         actionsDisposable.add(HTMLWidgetStorage.shared.pruneDeletedMessages(postbox: account.postbox, basePath: account.basePath))
+
+        if !isSupport && !isExternal {
+            actionsDisposable.add(ChannelAutoReact.start(engine: engine, sessionStart: self.timestamp))
+        }
     }
     #endif
 

@@ -1,0 +1,33 @@
+meta presentation = "modal"
+meta closeButton = true
+meta width = 350
+meta height = 460
+
+import ui
+
+state items = []
+state selected = -1
+state info = ""
+state done = false
+
+on pick(index) {
+    if !done {
+        done = true
+        ui.done(index)
+    }
+}
+
+Screen {
+    SectionGap().frame(height: 10)
+    Card {
+        for item, index in items key index {
+            if index > 0 { RowSeparator() }
+            HStack(spacing: 0) {
+                RowTitle(text: item.title)
+                Spacer()
+                RowCheck(on: index == selected)
+            }.padding(h: 14).frame(height: 40).fillWidth().pressColor(.highlight).mask("row").onTap { emit("pick", index) }.id("item-" + index)
+        }
+    }
+    Footer(text: info)
+}

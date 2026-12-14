@@ -395,6 +395,12 @@ private func actionItems<Context: AccountContextProtocol>(item: PeerInfoProfileH
             markAnalytics(.share)
         }
     
+        if peer.participationStatus == .member {
+            let context = item.context
+            items.append(makeAction(text: "Auto-react", color: item.accentColor, image: theme.icons.profile_reactions, animation: .menu_reactions, action: { //TODOLANG
+                showChannelAutoReact(context: context, peerId: peer.id)
+            }))
+        }
         if peer.groupAccess.canReport {
             items.append(makeAction(text: L.peerInfo.actionReport, color: item.accentColor, image: theme.icons.profile_report, animation: .menu_report, action: arguments.report))
             markAnalytics(.report)
