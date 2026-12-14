@@ -26,6 +26,7 @@ final class ChatAdData {
     var remainingDynamicAdMessageDistance: CGFloat?
     var nextPendingDynamicMessageId: Int32 = 1
     private var seenMessageIds = Set<MessageId>()
+    private var hiddenSeenOpaqueIds = Set<Data>()
     private var height: CGFloat = 0
 
 
@@ -211,6 +212,20 @@ final class ChatAdData {
             }
         }
         self.context.markAsSeen(opaqueId: opaqueId)
+    }
+
+    func markHiddenAsSeen(opaqueId: Data) {
+        if self.hiddenSeenOpaqueIds.insert(opaqueId).inserted {
+            self.markAsSeen(opaqueId: opaqueId)
+        }
+    }
+
+    func markHiddenAsSeen(_ messages: [Message]) {
+        for message in messages {
+            if let opaqueId = message.adAttribute?.opaqueId {
+                self.markHiddenAsSeen(opaqueId: opaqueId)
+            }
+        }
     }
 
     func markAction(opaqueId: Data, media: Bool) {

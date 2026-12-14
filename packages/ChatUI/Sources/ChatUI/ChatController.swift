@@ -1346,6 +1346,14 @@ open class ChatController<Context: AccountContextProtocol>: TelegramGenericViewC
 
         let previousUpdatingMedia = Atomic<[MessageId: ChatUpdatingMessageMedia]?>(value: nil)
 
+        let markHiddenAdsAsSeen: ([Message]) -> Void = { [weak hiddenAdData = self.adMessages] messages in
+            if messages.isEmpty {
+                return
+            }
+            Queue.mainQueue().async {
+                hiddenAdData?.markHiddenAsSeen(messages)
+            }
+        }
         let adMessages:Signal<(fixed: Message?, opportunistic: [Message], version: Int), NoError>
         if let ad = self.adMessages {
             adMessages = ad.allMessages
@@ -1704,7 +1712,7 @@ open class ChatController<Context: AccountContextProtocol>: TelegramGenericViewC
                         topMessages = nil
                     }
 
-                    var ads:(fixed: Message?, opportunistic: [Message]) = (fixed: nil, opportunistic: [])
+                    let ads:(fixed: Message?, opportunistic: [Message]) = (fixed: nil, opportunistic: [])
 
                     let peerView = (peerView as? PeerView)
                     let peer = peerView != nil ? peerViewMainPeer(peerView!) : nil
@@ -1714,7 +1722,7 @@ open class ChatController<Context: AccountContextProtocol>: TelegramGenericViewC
 
                     //,
                     if !view.isLoading && view.laterId == nil, peer?.isChannel == true {
-                        ads = (fixed: adMessages.fixed, opportunistic: adMessages.opportunistic)
+                        markHiddenAdsAsSeen((adMessages.fixed.flatMap { [$0] } ?? []) + adMessages.opportunistic)
                     }
 
                     let includeJoin = mode == .history || (mode == .preview && chatLocation.threadId == nil)

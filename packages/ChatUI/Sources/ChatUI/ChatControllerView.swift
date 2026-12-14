@@ -607,7 +607,10 @@ extension ChatControllerView {
             translate = nil
         }
 
-        let botAd: Message? = (interfaceState.historyCount ?? 0) >= 2 ? interfaceState.adMessage : nil
+        if (interfaceState.historyCount ?? 0) >= 2, let opaqueId = interfaceState.adMessage?.adAttribute?.opaqueId {
+            chatInteraction.markAdAsSeen(opaqueId)
+        }
+        let botAd: Message? = nil
         
              
         let state: ChatHeaderState = .init(main: value, pinnedBesideSearch: pinnedBesideSearch, voiceChat: voiceChat, translate: translate, botManager: interfaceState.chatMode == .preview ? nil : interfaceState.connectedBot, botAd: botAd.flatMap { .init(message: $0, chatInteraction: chatInteraction) }, monoforumHorizontal: interfaceState.monoforumState == .horizontal ? monoforumHorizontalData : nil)

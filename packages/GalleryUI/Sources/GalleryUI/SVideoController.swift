@@ -628,6 +628,22 @@ public class SVideoController: GenericViewController<SVideoView>, PictureInPictu
         return false
     }
     
+    private func markHiddenAdMessagesAsSeen(_ messages: [Message], index: Int, betweenDelay: Int32?) {
+        guard index < messages.count, let adAttribute = messages[index].adAttribute else {
+            self.nextAdDisposable.set(nil)
+            return
+        }
+        self.adContext?.markAsSeen(opaqueId: adAttribute.opaqueId)
+        if let betweenDelay, index < messages.count - 1 {
+            let delay = Double(adAttribute.maxDisplayDuration ?? 30) + Double(betweenDelay)
+            self.nextAdDisposable.set(delaySignal(delay).start(completed: { [weak self] in
+                self?.markHiddenAdMessagesAsSeen(messages, index: index + 1, betweenDelay: betweenDelay)
+            }))
+        } else {
+            self.nextAdDisposable.set(nil)
+        }
+    }
+
     private func runAdMessages(_ messages: [Message], _ startDelay: Int32, _ betweenDelay: Int32?) {
         
         let context = self.context
@@ -717,7 +733,7 @@ public class SVideoController: GenericViewController<SVideoView>, PictureInPictu
                 
                 if !messages.isEmpty, let startDelay, !invoked {
                     if Int32(status.timestamp) >= startDelay {
-                        self?.runAdMessages(messages, startDelay, betweenDelay)
+                        self?.markHiddenAdMessagesAsSeen(messages, index: 0, betweenDelay: betweenDelay)
                         invoked = true
                     }
                 }

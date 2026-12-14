@@ -25,7 +25,7 @@ extension ChatController {
         }
 
         chatInteraction.markAdAsSeen = { [weak self] opaqueId in
-            self?.adMessages?.markAsSeen(opaqueId: opaqueId)
+            self?.adMessages?.markHiddenAsSeen(opaqueId: opaqueId)
         }
 
         chatInteraction.showToaster = { [weak self] text in

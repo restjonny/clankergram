@@ -879,6 +879,7 @@ public class SearchController<Context: AccountContextProtocol>: GenericViewContr
 
         let arguments = self.arguments!
         let statePromise = self.statePromise.get()
+        let hiddenSeenAdPeers = Atomic<Set<Data>>(value: Set())
         let globalStorySearchState = self.globalStorySearchState.get()
         let loomInput = self.loomInput.get()
 
@@ -1074,8 +1075,15 @@ public class SearchController<Context: AccountContextProtocol>: GenericViewContr
                                     index = 10001
                                     if !adPeers.isEmpty {
                                         for adPeer in adPeers {
-                                            remote.append(.globalPeer(.init(peer: adPeer.peer, subscribers: nil), .none, index, adPeer))
-                                            index += 1
+                                            var isNew = false
+                                            _ = hiddenSeenAdPeers.modify { current in
+                                                var current = current
+                                                isNew = current.insert(adPeer.opaqueId).inserted
+                                                return current
+                                            }
+                                            if isNew {
+                                                context.engine.messages.markAdAsSeen(opaqueId: adPeer.opaqueId)
+                                            }
                                         }
                                     }
 
