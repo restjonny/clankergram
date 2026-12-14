@@ -170,6 +170,9 @@ extension ChatHistoryRowActions {
                       ($0 as? EphemeralOutgoingMessageAttribute)?.state == .failed
                   }
               }) else { return false }
+        if entry.messages.contains(where: { $0.attributes.contains(where: { $0 is RemoteDeletedMessageAttribute }) }) {
+            return false
+        }
         if let action = message.media.lazy.compactMap({ $0 as? TelegramMediaAction }).first {
             return serviceReactionIsEligible(action.action, flags: message.flags)
         }
@@ -188,6 +191,7 @@ extension ChatHistoryRowActions {
                       !current.flags.contains(.Unsent), !current.flags.contains(.Failed),
                       current.activeEphemeralReplacementMessage == nil,
                       current.adAttribute == nil, !current.containsSecretMedia,
+                      !current.attributes.contains(where: { $0 is RemoteDeletedMessageAttribute }),
                       !ChatMessageEligibility.isUnsupported(current) else { return }
                 if current.extendedMedia is TelegramMediaAction, !current.flags.contains(.ReactionsArePossible) {
                     return
@@ -462,7 +466,7 @@ extension ChatHistoryRowActions {
                 _ = (chatInteraction.getMessages([messageId], false)
                 |> take(1)
                 |> deliverOnMainQueue).startStandalone(next: { messages in
-                    guard let current = messages.first else { return }
+                    guard let current = messages.first, !current.attributes.contains(where: { $0 is RemoteDeletedMessageAttribute }) else { return }
                     let isRemoving = value.reaction != .stars && current.effectiveReactions(isTags: isTags)?.contains(where: { $0.value == value.reaction && $0.isSelected }) == true
                     guard isTags || isRemoving || reactionPermission() else { return }
                     let updated = ChatHistoryUIHooks.shared.messageNewReactions(current, value, isTags)

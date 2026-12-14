@@ -1,0 +1,148 @@
+diff --git a/submodules/TelegramCore/Sources/Account/AccountManager.swift b/submodules/TelegramCore/Sources/Account/AccountManager.swift
+index 6e92795fe5..c84e0ccf0f 100644
+--- a/submodules/TelegramCore/Sources/Account/AccountManager.swift
++++ b/submodules/TelegramCore/Sources/Account/AccountManager.swift
+@@ -140,6 +140,7 @@ private var declaredEncodables: Void = {
+     declareEncodable(SourceReferenceMessageAttribute.self, f: { SourceReferenceMessageAttribute(decoder: $0) })
+     declareEncodable(SourceAuthorInfoMessageAttribute.self, f: { SourceAuthorInfoMessageAttribute(decoder: $0) })
+     declareEncodable(EditedMessageAttribute.self, f: { EditedMessageAttribute(decoder: $0) })
++    declareEncodable(RemoteDeletedMessageAttribute.self, f: { RemoteDeletedMessageAttribute(decoder: $0) })
+     declareEncodable(ReplyMarkupMessageAttribute.self, f: { ReplyMarkupMessageAttribute(decoder: $0) })
+     declareEncodable(OutgoingChatContextResultMessageAttribute.self, f: { OutgoingChatContextResultMessageAttribute(decoder: $0) })
+     declareEncodable(HttpReferenceMediaResource.self, f: { HttpReferenceMediaResource(decoder: $0) })
+diff --git a/submodules/TelegramCore/Sources/State/HistoryViewStateValidation.swift b/submodules/TelegramCore/Sources/State/HistoryViewStateValidation.swift
+index 40a0f7376b..c6a3821263 100644
+--- a/submodules/TelegramCore/Sources/State/HistoryViewStateValidation.swift
++++ b/submodules/TelegramCore/Sources/State/HistoryViewStateValidation.swift
+@@ -1016,7 +1016,7 @@ private func validateBatch(postbox: Postbox, network: Network, transaction: Tran
+                         // longer tagged, below (M5b's decision 0, V-1: they were all untagged here, confirmed or not).
+                     
+                         for id in removedMessageIds {
+-                            if !validMessageIds.contains(id) {
++                            if !validMessageIds.contains(id), !_internal_refreshKeptRemotelyDeletedMessage(transaction: transaction, id: id, channelPts: channelPts) {
+                                 if let tag = tag {
+                                     transaction.updateMessage(id, update: { currentMessage in
+                                         var updatedTags = currentMessage.tags
+@@ -1248,7 +1248,7 @@ private func validateReplyThreadBatch(postbox: Postbox, network: Network, transa
+                     }
+                 
+                     for id in removedMessageIds {
+-                        if !validMessageIds.contains(id) {
++                        if !validMessageIds.contains(id), !_internal_refreshKeptRemotelyDeletedMessage(transaction: transaction, id: id, channelPts: channelPts) {
+                             _internal_deleteMessages(transaction: transaction, mediaBox: postbox.mediaBox, ids: [id])
+                             Logger.shared.log("HistoryValidation", "deleting thread message \(id) in \(id.peerId)")
+                         }
+diff --git a/submodules/TelegramCore/Sources/State/RemoteDeletedMessages.swift b/submodules/TelegramCore/Sources/State/RemoteDeletedMessages.swift
+new file mode 100644
+index 0000000000..85502ef09e
+--- /dev/null
++++ b/submodules/TelegramCore/Sources/State/RemoteDeletedMessages.swift
+@@ -0,0 +1,82 @@
++import Foundation
++import Postbox
++
++public final class RemoteDeletedMessageAttribute: MessageAttribute {
++    public let date: Int32
++
++    public init(date: Int32) {
++        self.date = date
++    }
++
++    required public init(decoder: PostboxDecoder) {
++        self.date = decoder.decodeInt32ForKey("d", orElse: 0)
++    }
++
++    public func encode(_ encoder: PostboxEncoder) {
++        encoder.encodeInt32(self.date, forKey: "d")
++    }
++}
++
++private func canKeepRemotelyDeletedMessage(_ message: Message) -> Bool {
++    if message.id.namespace != Namespaces.Message.Cloud {
++        return false
++    }
++    switch message.id.peerId.namespace {
++    case Namespaces.Peer.CloudUser, Namespaces.Peer.CloudGroup, Namespaces.Peer.CloudChannel:
++        break
++    default:
++        return false
++    }
++    for media in message.media {
++        if media is TelegramMediaAction {
++            return false
++        }
++    }
++    for attribute in message.attributes {
++        if attribute is AutoremoveTimeoutMessageAttribute || attribute is AutoclearTimeoutMessageAttribute || attribute is EphemeralMessageAttribute || attribute is EphemeralReplacementMessageAttribute {
++            return false
++        }
++    }
++    return true
++}
++
++func _internal_isKeptRemotelyDeletedMessage(transaction: Transaction, id: MessageId) -> Bool {
++    guard let message = transaction.getMessage(id) else {
++        return false
++    }
++    return message.attributes.contains(where: { $0 is RemoteDeletedMessageAttribute })
++}
++
++func _internal_refreshKeptRemotelyDeletedMessage(transaction: Transaction, id: MessageId, channelPts: Int32?) -> Bool {
++    guard _internal_isKeptRemotelyDeletedMessage(transaction: transaction, id: id) else {
++        return false
++    }
++    if let channelPts {
++        transaction.updateMessage(id, update: { currentMessage in
++            var attributes = currentMessage.attributes.filter { !($0 is ChannelMessageStateVersionAttribute) }
++            attributes.append(ChannelMessageStateVersionAttribute(pts: channelPts))
++            return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: currentMessage.tags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: currentMessage.forwardInfo.flatMap(StoreMessageForwardInfo.init), authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: currentMessage.media))
++        })
++    }
++    return true
++}
++
++func _internal_keepRemotelyDeletedMessages(transaction: Transaction, ids: [MessageId]) -> Set<MessageId> {
++    var keptIds = Set<MessageId>()
++    let timestamp = Int32(Date().timeIntervalSince1970)
++    for id in ids {
++        guard let message = transaction.getMessage(id), canKeepRemotelyDeletedMessage(message) else {
++            continue
++        }
++        keptIds.insert(id)
++        if message.attributes.contains(where: { $0 is RemoteDeletedMessageAttribute }) {
++            continue
++        }
++        transaction.updateMessage(id, update: { currentMessage in
++            var attributes = currentMessage.attributes
++            attributes.append(RemoteDeletedMessageAttribute(date: timestamp))
++            return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: currentMessage.tags.subtracting(.pinned), globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: currentMessage.forwardInfo.flatMap(StoreMessageForwardInfo.init), authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: currentMessage.media))
++        })
++    }
++    return keptIds
++}
+diff --git a/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift b/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift
+index 5244f7b51f..d5798f2ff8 100644
+--- a/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift
++++ b/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift
+@@ -324,7 +324,9 @@ extension ReplayContext {
+         deleteEphemeralMessages(transaction: transaction, peerId: peerId, ids: ids)
+     }
+     
+-    func applyDeleteMessagesWithGlobalIds(_ ids: [Int32]) {
++    func applyDeleteMessagesWithGlobalIds(_ allIds: [Int32]) {
++        let keptGlobalIds = Set(_internal_keepRemotelyDeletedMessages(transaction: transaction, ids: transaction.messageIdsForGlobalIds(allIds)).map(\.id))
++        let ids = allIds.filter { !keptGlobalIds.contains($0) }
+         // An id that names no stored message names no chat: the counters that could count it are forgotten.
+         let attributed = transaction.messageIdsForGlobalIds(ids).count
+         var resourceIds: [MediaResourceId] = []
+@@ -340,7 +342,9 @@ extension ReplayContext {
+         }
+     }
+     
+-    func applyDeleteMessages(_ ids: [MessageId]) {
++    func applyDeleteMessages(_ allIds: [MessageId]) {
++        let keptIds = _internal_keepRemotelyDeletedMessages(transaction: transaction, ids: allIds)
++        let ids = allIds.filter { !keptIds.contains($0) }
+         _internal_deleteMessages(transaction: transaction, mediaBox: mediaBox, ids: ids, manualAddMessageThreadStatsDifference: { id, add, remove in
+             self.addMessageThreadStatsDifference(threadKey: id, remove: remove, addedMessagePeer: nil, addedMessageId: nil, isOutgoing: false)
+         })

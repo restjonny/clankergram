@@ -28,6 +28,9 @@ public func canDeleteMessage(_ message:Message, account:Account, chatLocation: C
     if mode.isSavedMode {
         return false
     }
+    if message.attributes.contains(where: { $0 is RemoteDeletedMessageAttribute }) {
+        return true
+    }
 
 
     if message.id.peerId.namespace == Namespaces.Peer.CloudChannel || chatLocation.peerId.namespace == Namespaces.Peer.CloudChannel {
@@ -129,6 +132,9 @@ public func canForwardMessage(_ sourceMessage: Message, chatInteraction: any Mes
 }
 
 public func canDeleteForEveryoneMessage(_ message:Message, context: any AccountContextProtocol) -> Bool {
+    if message.attributes.contains(where: { $0 is RemoteDeletedMessageAttribute }) {
+        return false
+    }
     if message.peers[message.id.peerId] is TelegramChannel || message.peers[message.id.peerId] is TelegramSecretChat {
         return false
     } else if let user = message.peers[message.id.peerId] as? TelegramUser, user.isBot {
@@ -170,6 +176,9 @@ public func canDeleteForEveryoneMessage(_ message:Message, context: any AccountC
 }
 
 public func mustDeleteForEveryoneMessage(_ message:Message) -> Bool {
+    if message.attributes.contains(where: { $0 is RemoteDeletedMessageAttribute }) {
+        return false
+    }
     if message.peers[message.id.peerId] is TelegramChannel || message.peers[message.id.peerId] is TelegramSecretChat {
         return true
     }
@@ -416,6 +425,9 @@ public func canReportMessage(_ message: Message, _ context: any AccountContextPr
 
 public func mustManageDeleteMessages(_ messages:[Message], for peer:Peer, account: Account) -> Bool {
     
+    if messages.contains(where: { $0.attributes.contains(where: { $0 is RemoteDeletedMessageAttribute }) }) {
+        return false
+    }
     if let peer = peer as? TelegramChannel, peer.isSupergroup, peer.hasPermission(.deleteAllMessages) {
         for message in messages {
             let peerId:PeerId? = message.effectiveAuthor?.id

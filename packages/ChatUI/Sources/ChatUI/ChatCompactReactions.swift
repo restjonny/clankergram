@@ -32,6 +32,7 @@ enum ChatCompactReactions {
             currentTag = nil
         }
         let permission = ChatHistoryRowActions.reactionPermission(for: message, interaction: chatInteraction)
+        let isRemoteDeleted = entry.messages.contains(where: { $0.attributes.contains(where: { $0 is RemoteDeletedMessageAttribute }) })
         let reactionMessageAction = ChatHistoryRowActions.reactionMessageAction(for: message.id, interaction: chatInteraction, canApplyReaction: { canApply() && permission() })
         let origin = message.containsSecretMedia ? Analytics.shared.unresolvedContext() : chatInteraction.captureAnalyticsContext(sourcePeerId: message.id.peerId)
         return ChatReactionsLayout(context: context, message: message, available: available, peerAllowed: chatInteraction.presentation.allowedReactions,
@@ -39,7 +40,7 @@ enum ChatCompactReactions {
                                    renderType: isList ? .list : .bubble, currentTag: currentTag, isIncoming: isIncoming, isOutOfBounds: isOutOfBounds,
                                    hasWallpaper: presentation.hasWallpaper,
                                    stateOverlayTextColor: stateOverlayTextColor ?? (isList ? presentation.colors.grayText : presentation.chat.grayText(isIncoming, true)),
-                                   canSendReactions: permission, sendStars: {
+                                   canSendReactions: { !isRemoteDeleted && permission() }, sendStars: {
             reactionMessageAction { current in
                 context.reactions.sendStarsReaction(current.id, count: 1)
             }
@@ -63,6 +64,7 @@ enum ChatCompactReactions {
                 }
             }
         }, reactionsDisabled: { [weak chatInteraction] in
+            guard !isRemoteDeleted else { return }
             chatInteraction?.showRestrictionToast(L.chat.sendReactionRestricted)
         }, analyticsContext: origin, isReadOnly: chatInteraction.mode == .preview)
     }

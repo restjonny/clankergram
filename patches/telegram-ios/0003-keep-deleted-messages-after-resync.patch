@@ -1,0 +1,136 @@
+diff --git a/submodules/TelegramCore/Sources/State/HistoryViewStateValidation.swift b/submodules/TelegramCore/Sources/State/HistoryViewStateValidation.swift
+index c6a3821263..97f63802b7 100644
+--- a/submodules/TelegramCore/Sources/State/HistoryViewStateValidation.swift
++++ b/submodules/TelegramCore/Sources/State/HistoryViewStateValidation.swift
+@@ -941,6 +941,14 @@ private func validateBatch(postbox: Postbox, network: Network, transaction: Tran
+                 return actuallyRemovedMessagesSignal
+                 |> mapToSignal { removedMessageIds -> Signal<Void, NoError> in
+                     return postbox.transaction { transaction -> Void in
++                        let versionPts: Int32?
++                        if let channelPts {
++                            versionPts = channelPts
++                        } else if case let .channel(_, channelState) = historyState {
++                            versionPts = channelState.pts
++                        } else {
++                            versionPts = nil
++                        }
+                         if FetchedAnswerAge.isTooOldToStore(answeredAt: sentAt) {
+                             Logger.shared.log("HistoryValidation", "the answer is \(Int(FetchedAnswerAge.now() - sentAt)) s old, older than the record of recent deletions keeps one; writing none of it")
+                             return
+@@ -1015,8 +1023,9 @@ private func validateBatch(postbox: Postbox, network: Network, transaction: Tran
+                         // A tagged view's left-out posts are untagged only when the confirmation finds them gone or no
+                         // longer tagged, below (M5b's decision 0, V-1: they were all untagged here, confirmed or not).
+                     
+-                        for id in removedMessageIds {
+-                            if !validMessageIds.contains(id), !_internal_refreshKeptRemotelyDeletedMessage(transaction: transaction, id: id, channelPts: channelPts) {
++                        for id in removedMessageIds where !validMessageIds.contains(id) {
++                            let isKept = tag == nil ? _internal_keepRemotelyDeletedMessageAfterValidation(transaction: transaction, id: id, channelPts: versionPts) : _internal_refreshKeptRemotelyDeletedMessage(transaction: transaction, id: id, channelPts: versionPts)
++                            if !isKept {
+                                 if let tag = tag {
+                                     transaction.updateMessage(id, update: { currentMessage in
+                                         var updatedTags = currentMessage.tags
+@@ -1248,7 +1257,7 @@ private func validateReplyThreadBatch(postbox: Postbox, network: Network, transa
+                     }
+                 
+                     for id in removedMessageIds {
+-                        if !validMessageIds.contains(id), !_internal_refreshKeptRemotelyDeletedMessage(transaction: transaction, id: id, channelPts: channelPts) {
++                        if !validMessageIds.contains(id), !_internal_keepRemotelyDeletedMessageAfterValidation(transaction: transaction, id: id, channelPts: channelPts) {
+                             _internal_deleteMessages(transaction: transaction, mediaBox: postbox.mediaBox, ids: [id])
+                             Logger.shared.log("HistoryValidation", "deleting thread message \(id) in \(id.peerId)")
+                         }
+@@ -1702,7 +1711,7 @@ extension AccountStateManager.Impl {
+                     syncCoreHistoryValidationStamp(transaction: transaction, id: id, pts: pts, removingTag: nil)
+                 }
+             }
+-            for id in box.absent where !box.answerIds.contains(id) && transaction.messageExists(id: id) {
++            for id in box.absent where !box.answerIds.contains(id) && transaction.messageExists(id: id) && !_internal_keepRemotelyDeletedMessageAfterValidation(transaction: transaction, id: id, channelPts: pts) {
+                 // The server no longer has it, whatever the view's tag (I-1: untagging it kept a ghost, stamped).
+                 _internal_deleteMessages(transaction: transaction, mediaBox: postbox.mediaBox, ids: [id])
+                 Logger.shared.log("HistoryValidation", "deleting message \(id) in \(id.peerId)")
+diff --git a/submodules/TelegramCore/Sources/State/RemoteDeletedMessages.swift b/submodules/TelegramCore/Sources/State/RemoteDeletedMessages.swift
+index 85502ef09e..428c532fab 100644
+--- a/submodules/TelegramCore/Sources/State/RemoteDeletedMessages.swift
++++ b/submodules/TelegramCore/Sources/State/RemoteDeletedMessages.swift
+@@ -31,6 +31,9 @@ private func canKeepRemotelyDeletedMessage(_ message: Message) -> Bool {
+         if media is TelegramMediaAction {
+             return false
+         }
++        if let story = media as? TelegramMediaStory, story.isMention {
++            return false
++        }
+     }
+     for attribute in message.attributes {
+         if attribute is AutoremoveTimeoutMessageAttribute || attribute is AutoclearTimeoutMessageAttribute || attribute is EphemeralMessageAttribute || attribute is EphemeralReplacementMessageAttribute {
+@@ -52,15 +55,19 @@ func _internal_refreshKeptRemotelyDeletedMessage(transaction: Transaction, id: M
+         return false
+     }
+     if let channelPts {
+-        transaction.updateMessage(id, update: { currentMessage in
+-            var attributes = currentMessage.attributes.filter { !($0 is ChannelMessageStateVersionAttribute) }
+-            attributes.append(ChannelMessageStateVersionAttribute(pts: channelPts))
+-            return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: currentMessage.tags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: currentMessage.forwardInfo.flatMap(StoreMessageForwardInfo.init), authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: currentMessage.media))
+-        })
++        _internal_updateChannelMessageStateVersion(transaction: transaction, id: id, pts: channelPts)
+     }
+     return true
+ }
+ 
++func _internal_updateChannelMessageStateVersion(transaction: Transaction, id: MessageId, pts: Int32) {
++    transaction.updateMessage(id, update: { currentMessage in
++        var attributes = currentMessage.attributes.filter { !($0 is ChannelMessageStateVersionAttribute) }
++        attributes.append(ChannelMessageStateVersionAttribute(pts: pts))
++        return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: currentMessage.tags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: currentMessage.forwardInfo.flatMap(StoreMessageForwardInfo.init), authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: currentMessage.media))
++    })
++}
++
+ func _internal_keepRemotelyDeletedMessages(transaction: Transaction, ids: [MessageId]) -> Set<MessageId> {
+     var keptIds = Set<MessageId>()
+     let timestamp = Int32(Date().timeIntervalSince1970)
+@@ -73,10 +80,16 @@ func _internal_keepRemotelyDeletedMessages(transaction: Transaction, ids: [Messa
+             continue
+         }
+         transaction.updateMessage(id, update: { currentMessage in
+-            var attributes = currentMessage.attributes
++            let (seenAttributes, seenMedia) = messageCounterKeptOutVersion(kinds: [.mention, .reaction, .pollVote], attributes: currentMessage.attributes, media: currentMessage.media)
++            var attributes = seenAttributes
+             attributes.append(RemoteDeletedMessageAttribute(date: timestamp))
+-            return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: currentMessage.tags.subtracting(.pinned), globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: currentMessage.forwardInfo.flatMap(StoreMessageForwardInfo.init), authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: currentMessage.media))
++            return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: currentMessage.tags.subtracting(.pinned), globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: currentMessage.forwardInfo.flatMap(StoreMessageForwardInfo.init), authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: seenMedia))
+         })
+     }
+     return keptIds
+ }
++
++func _internal_keepRemotelyDeletedMessageAfterValidation(transaction: Transaction, id: MessageId, channelPts: Int32?) -> Bool {
++    let _ = _internal_keepRemotelyDeletedMessages(transaction: transaction, ids: [id])
++    return _internal_refreshKeptRemotelyDeletedMessage(transaction: transaction, id: id, channelPts: channelPts)
++}
+diff --git a/submodules/TelegramCore/Sources/State/StoredMessageConfirmation.swift b/submodules/TelegramCore/Sources/State/StoredMessageConfirmation.swift
+index 4f072ed199..abb9b83204 100644
+--- a/submodules/TelegramCore/Sources/State/StoredMessageConfirmation.swift
++++ b/submodules/TelegramCore/Sources/State/StoredMessageConfirmation.swift
+@@ -318,7 +318,9 @@ func applyStoredMessageConfirmation(transaction: Transaction, accountPeerId: Pee
+         return message.stableVersion == version
+     }
+ 
+-    let missingIds = confirmation.missing.sorted().filter(isUnchanged)
++    let unchangedMissingIds = confirmation.missing.sorted().filter(isUnchanged)
++    let keptIds = _internal_keepRemotelyDeletedMessages(transaction: transaction, ids: unchangedMissingIds)
++    let missingIds = unchangedMissingIds.filter { !keptIds.contains($0) }
+     var refreshed: [StoreMessage] = []
+     for message in confirmation.existing {
+         if case let .Id(id) = message.id, isUnchanged(id) {
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/DeleteMessagesInteractively.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/DeleteMessagesInteractively.swift
+index e32a434f3e..3aa7b0d59f 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Messages/DeleteMessagesInteractively.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/DeleteMessagesInteractively.swift
+@@ -140,6 +140,9 @@ func deleteMessagesInteractively(transaction: Transaction, stateManager: Account
+                 if id.namespace == Namespaces.Message.Local || id.namespace == Namespaces.Message.ScheduledLocal || id.namespace == Namespaces.Message.QuickReplyLocal || id.namespace == Namespaces.Message.EphemeralLocal || Namespaces.Message.allWelcomeMessages.contains(id.namespace) {
+                     return false
+                 }
++                if _internal_isKeptRemotelyDeletedMessage(transaction: transaction, id: id) {
++                    return false
++                }
+                 return true
+             }
+             if !remoteMessageIds.isEmpty {

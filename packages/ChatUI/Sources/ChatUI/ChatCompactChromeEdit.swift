@@ -22,13 +22,28 @@ extension ChatCompactChrome {
 
     static func edit(_ message: Message, interaction: ChatInteraction, presentation: TelegramPresentationTheme, isIncoming: Bool, lead: CGFloat, isList: Bool = false,
                      color: NSColor? = nil, group: [Message] = []) -> Edit?? {
-        guard let attribute = group.compactMap(\.editedAttribute).min(by: { $0.date < $1.date }) ?? message.editedAttribute else { return .some(nil) }
+        let messages = group.isEmpty ? [message] : group
+        let isRemoteDeleted = messages.contains(where: { $0.attributes.contains(where: { $0 is RemoteDeletedMessageAttribute }) })
+        let editedAttribute = group.compactMap(\.editedAttribute).min(by: { $0.date < $1.date }) ?? message.editedAttribute
+        guard editedAttribute != nil || isRemoteDeleted else { return .some(nil) }
         guard supportsEdit(message, interaction: interaction) else { return nil }
         let context = interaction.interactionContext
-        let suffix = " (\(DateSelectorUtil.chatFullDateFormatter.string(from: Date(timeIntervalSince1970: TimeInterval(attribute.date)))))"
-        let visible = !attribute.isHidden && !interaction.isLogInteraction && !message.isScheduledMessage && message.id.peerId != context.peerId
-        guard visible else { return Edit(label: nil, frame: nil, lead: lead, fullDateSuffix: suffix) }
-        let string = NSAttributedString.initialize(string: primaryEdit(message, interaction: interaction, group: group)?.label ?? L.chat.messageEdited, color: color ?? (isList ? presentation.colors.grayText : presentation.chat.grayText(isIncoming, true)), font: isList ? .normal(.short) : .normal(.small))
+        let suffix = editedAttribute.map { " (\(DateSelectorUtil.chatFullDateFormatter.string(from: Date(timeIntervalSince1970: TimeInterval($0.date)))))" } ?? ""
+        let visible = editedAttribute.map { !$0.isHidden && !interaction.isLogInteraction && !message.isScheduledMessage && message.id.peerId != context.peerId } ?? false
+        let marksVisible = !interaction.isLogInteraction && !message.isScheduledMessage
+        let font: NSFont = isList ? .normal(.short) : .normal(.small)
+        let grayColor = color ?? (isList ? presentation.colors.grayText : presentation.chat.grayText(isIncoming, true))
+        let string = NSMutableAttributedString()
+        if visible {
+            string.append(.initialize(string: primaryEdit(message, interaction: interaction, group: group)?.label ?? L.chat.messageEdited, color: grayColor, font: font))
+        }
+        if marksVisible, isRemoteDeleted {
+            if string.length > 0 {
+                string.append(.initialize(string: ", ", color: grayColor, font: font))
+            }
+            string.append(.initialize(string: "deleted", color: color ?? (isList ? presentation.colors.redUI : presentation.chat.redUI(isIncoming, true)), font: font)) //TODOLANG
+        }
+        guard string.length > 0 else { return Edit(label: nil, frame: nil, lead: lead, fullDateSuffix: suffix) }
         guard let label = line(string, interactions: TextViewInteractions()) else { return nil }
         var rect = NSMakeSize(.greatestFiniteMagnitude, ChatCompactRowGeometry.rightHeight).bounds.focus(label.layoutSize)
         rect.origin.x = lead + 2
